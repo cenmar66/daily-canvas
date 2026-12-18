@@ -211,11 +211,16 @@ export class Planner {
     this.log(task.id, "moved", { from: task.section, to });
   }
 
-  /** Drag and drop into another section, landing at `index` in that section's list. */
-  moveTaskTo(task: Task, date: ISODate, to: TaskSection, index: number) {
+  /**
+   * Put a task in `to` (another section, or its own) just above `beforeId`, or at the end
+   * when that is null. Anchoring to a task, not a position number, keeps it right when
+   * some tasks are hidden on screen (e.g. "hide finished").
+   */
+  moveTaskTo(task: Task, date: ISODate, to: TaskSection, beforeId: string | null) {
     const ids = this.tasksFor(date, to).map((i) => i.task.id).filter((id) => id !== task.id);
-    this.moveTask(task, date, to);
-    ids.splice(Math.max(0, Math.min(ids.length, index)), 0, task.id);
+    if (task.section !== to) this.moveTask(task, date, to);
+    const at = beforeId ? ids.indexOf(beforeId) : -1;
+    ids.splice(at === -1 ? ids.length : at, 0, task.id);
     this.reorder(date, to, ids);
   }
 

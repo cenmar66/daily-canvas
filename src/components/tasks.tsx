@@ -83,11 +83,22 @@ export function TaskList({
   const [overIdx, setOverIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
-  const move = (from: number, to: number) => {
-    const ids = items.map((i) => i.task.id);
-    const [x] = ids.splice(from, 1);
-    ids.splice(Math.max(0, Math.min(ids.length, to)), 0, x);
-    planner.reorder(date, section, ids);
+  // Moves are anchored to the task they land above (null = the end), never to a position
+  // number: with "hide finished" on, positions on screen and in the list differ.
+  const placeBefore = (id: string, beforeId: string | null) => {
+    const t = planner.store.get("canvas_tasks", id);
+    if (t && beforeId !== id) planner.moveTaskTo(t, date, section, beforeId);
+  };
+  /** Alt+Arrow: swap with the visible neighbour above or below. */
+  const keyMove = (idx: number, dir: -1 | 1) => {
+    const id = shown[idx]?.task.id;
+    if (!id || !shown[idx + dir]) return;
+    placeBefore(id, dir === -1 ? shown[idx - 1].task.id : (shown[idx + 2]?.task.id ?? nextAfter(shown[idx + 1].task.id)));
+  };
+  /** The task after `id` in the full list (hidden ones included), or null at the end. */
+  const nextAfter = (id: string) => {
+    const i = items.findIndex((x) => x.task.id === id);
+    return items[i + 1]?.task.id ?? null;
   };
 
   // Pointer-based drag (works with mouse, touch and Pencil; HTML5 DnD doesn't on iOS).
@@ -150,20 +161,23 @@ export function TaskList({
     follow(x0, y0);
 
     let over: number | null = null; // reorder target in this list
-    let target: { card: HTMLElement; kind: "appointments" | TaskSection; index: number } | null = null;
+    let target: { card: HTMLElement; kind: "appointments" | TaskSection; beforeId: string | null } | null = null;
     const highlight = (card: HTMLElement | null) => {
       if (target?.card === card) return;
       target?.card.classList.remove("dc-drop-target");
       card?.classList.add("dc-drop-target");
     };
-    const indexIn = (list: Element, y: number) => {
+    // Where in a list the pointer is: the visible row index (for the line drawn), and the
+    // task the drop lands above (null = the end).
+    const spotIn = (list: Element, y: number) => {
       const rs = Array.from(list.querySelectorAll<HTMLElement>(":scope > [data-task-row]"));
       const i = rs.findIndex((r) => {
         const b = r.getBoundingClientRect();
         return y < b.top + b.height / 2;
       });
-      return i === -1 ? rs.length : i;
+      return i === -1 ? { index: rs.length, beforeId: null } : { index: i, beforeId: rs[i].dataset.taskId ?? null };
     };
+    let overBefore: string | null = null;
 
     const onMove = (ev: PointerEvent) => {
       follow(ev.clientX, ev.clientY);
@@ -174,14 +188,16 @@ export function TaskList({
       if (card && list && list === listRef.current) {
         highlight(null);
         target = null;
-        over = indexIn(list, ev.clientY);
+        const spot = spotIn(list, ev.clientY);
+        over = spot.index;
+        overBefore = spot.beforeId;
       } else if (card?.id === "section-appointments" && card.querySelector<HTMLElement>("[data-appt-date]")?.dataset.apptDate === date) {
         highlight(card);
-        target = { card, kind: "appointments", index: 0 };
+        target = { card, kind: "appointments", beforeId: null };
         over = null;
       } else if (card && list && list.dataset.date === date) {
         highlight(card);
-        target = { card, kind: list.dataset.dropZone as TaskSection, index: indexIn(list, ev.clientY) };
+        target = { card, kind: list.dataset.dropZone as TaskSection, beforeId: spotIn(list, ev.clientY).beforeId };
         over = null;
       } else {
         highlight(null);
@@ -202,15 +218,16 @@ export function TaskList({
       setDragId(null);
       if (dropped?.kind === "appointments") setToAppt(task);
       else if (dropped) {
-        planner.moveTaskTo(task, date, dropped.kind, dropped.index);
+        const backBefore = nextAfter(task.id); // where it was, for Undo
+        planner.moveTaskTo(task, date, dropped.kind, dropped.beforeId);
         toast(`Moved to ${TASK_SECTION_TITLES[dropped.kind]}`, {
           label: "Undo",
           run: () => {
             const now = planner.store.get("canvas_tasks", task.id);
-            if (now) planner.moveTaskTo(now, date, section, idx);
+            if (now) planner.moveTaskTo(now, date, section, backBefore);
           },
         });
-      } else if (over !== null && over !== idx && over !== idx + 1) move(idx, over > idx ? over - 1 : over);
+      } else if (over !== null && over !== idx && over !== idx + 1) placeBefore(task.id, overBefore);
     };
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
@@ -233,7 +250,7 @@ export function TaskList({
           dropAbove={overIdx === idx && dragId !== null}
           onDragHandle={(e) => startDrag(e, idx, it.task.id)}
           onRowPointerDown={(e) => rowPointerDown(e, idx, it.task.id)}
-          onKeyMove={(dir) => move(idx, idx + dir)}
+          onKeyMove={(dir) => keyMove(idx, dir as -1 | 1)}
         />
       ))}
       {overIdx === shown.length && dragId && <li aria-hidden className="dc-drag-over" style={{ minHeight: 2 }} />}
@@ -289,6 +306,7 @@ function TaskRow({
   return (
     <li
       data-task-row
+      data-task-id={task.id}
       className={`group ${done ? "dc-done" : ""} ${dropAbove ? "dc-drag-over" : ""}`}
       style={{ opacity: dragging ? 0.45 : 1, paddingLeft: depth ? "1.6rem" : undefined }}
       onKeyDown={(e) => {

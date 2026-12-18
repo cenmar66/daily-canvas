@@ -104,3 +104,38 @@ test.describe("dragging the task itself (no handle)", () => {
     await expect(page.locator(".dc-drag-ghost")).toHaveCount(0);
   });
 });
+
+test.describe("with finished tasks hidden", () => {
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop"));
+  const order = async (page: Page, sel: string) => (await page.locator(`${sel} > [data-task-row] button[aria-label^="Edit "]`).allInnerTexts()).map((s) => s.trim());
+
+  test("dragging in Must Do moves the task you grabbed", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("dc-hide-done-must", "1"));
+    await openPlanner(page);
+    for (const t of ["M1", "M2", "M3", "M4"]) await addTask(page, "What matters most today?", t);
+    await page.getByRole("checkbox", { name: /: M1$/ }).click();
+    await expect.poll(() => order(page, "#section-must ul")).toEqual(["M2", "M3", "M4"]);
+    await dragTo(page, "M4", page.locator("#section-must [data-task-row]", { hasText: "M2" }), 0.1);
+    await expect.poll(() => order(page, "#section-must ul")).toEqual(["M4", "M2", "M3"]);
+  });
+
+  test("Alt+Arrow moves past the right neighbour", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("dc-hide-done-must", "1"));
+    await openPlanner(page);
+    for (const t of ["M1", "M2", "M3"]) await addTask(page, "What matters most today?", t);
+    await page.getByRole("checkbox", { name: /: M1$/ }).click();
+    await page.getByRole("checkbox", { name: /: M3$/ }).focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(() => order(page, "#section-must ul")).toEqual(["M3", "M2"]);
+  });
+
+  test("dropping into a section that hides finished tasks lands where you drop", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("dc-hide-done-work", "1"));
+    await openPlanner(page);
+    for (const t of ["W1", "W2", "W3"]) await addTask(page, "Add a work to-do…", t);
+    await page.getByRole("checkbox", { name: /: W1$/ }).click();
+    await addTask(page, "What matters most today?", "Mover");
+    await dragTo(page, "Mover", page.locator("#section-work [data-task-row]", { hasText: "W3" }), 0.1);
+    await expect.poll(() => order(page, "#section-work ul")).toEqual(["W2", "Mover", "W3"]);
+  });
+});
